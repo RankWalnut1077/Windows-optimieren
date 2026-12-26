@@ -4,14 +4,19 @@ namespace WindowsOptimieren;
 
 internal sealed class PowerProfileService
 {
-    private const string Balanced = "SCHEME_BALANCED";
-    private const string HighPerformance = "SCHEME_MIN";
-    private const string PowerSaver = "SCHEME_MAX";
+    // Use the documented built-in power-scheme GUIDs instead of ambiguous aliases.
+    private const string Balanced = "381b4222-f694-41f0-9685-ff5bb260df2e";
+    private const string HighPerformance = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
+    private const string PowerSaver = "a1841308-3541-4fab-bc81-f71556f20b4a";
 
     public string GetActiveScheme()
     {
         var result = RunPowerCfg("/getactivescheme");
-        return result.ExitCode == 0 ? result.Output.Trim() : "Energieprofil konnte nicht gelesen werden.";
+        if (result.ExitCode != 0)
+            return "Energieprofil konnte nicht gelesen werden: " + result.Output;
+        return string.IsNullOrWhiteSpace(result.Output)
+            ? "Aktives Energieprofil wurde von Windows nicht gemeldet."
+            : result.Output.Trim();
     }
 
     public (bool Success, string Message) Apply(string profile)
@@ -25,14 +30,26 @@ internal sealed class PowerProfileService
 
         var result = RunPowerCfg($"/setactive {scheme}");
         if (result.ExitCode == 0)
-            return (true, $"Profil „{profile}“ wurde aktiviert.\n\n{result.Output.Trim()}");
+        {
+            var verify = RunPowerCfg("/getactivescheme");
+            if (verify.ExitCode == 0 && verify.Output.Contains(scheme, StringComparison.OrdinalIgnoreCase))
+                return (true, $"Profil „{profile}“ wurde aktiviert und von Windows bestätigt.\n\n{verify.Output.Trim()}");
 
-        if (profile == "Gaming / Maximale Leistung")
-            return (false, "Windows konnte den Energiesparplan „Höchstleistung“ nicht aktivieren. " +
-                "Auf manchen Geräten stellt der Hersteller nur eigene Energieprofile bereit. " +
-                "Es wurden keine anderen Systemeinstellungen verändert.\n\n" + result.Output);
+            return (true, $"Windows hat den Aktivierungsbefehl angenommen. Die Rückprüfung war nicht eindeutig.\n\n{verify.Output}");
+        }
 
-        return (false, "Das Energieprofil konnte nicht geändert werden.\n\n" + result.Output);
+        string explanation = profile switch
+        {
+            "Gaming / Maximale Leistung" =>
+                "Windows oder der Gerätehersteller unterstützt diesen Energiesparplan auf diesem Gerät möglicherweise nicht. " +
+                "Auf vielen modernen Laptops ist das normale oder herstellereigene Profil vorgesehen.",
+            "Energiesparen" =>
+                "Dieser Energiesparplan ist auf manchen modernen Geräten nicht verfügbar.",
+            _ =>
+                "Windows konnte den ausgeglichenen Energiesparplan nicht aktivieren."
+        };
+
+        return (false, explanation + "\n\nEs wurden keine weiteren Systemeinstellungen verändert.\n" + result.Output);
     }
 
     private static (int ExitCode, string Output) RunPowerCfg(string arguments)
@@ -51,11 +68,23 @@ internal sealed class PowerProfileService
                     CreateNoWindow = true
                 }
             };
+
             process.Start();
-            string output = process.StandardOutput.ReadToEnd();
-            string error = process.StandardError.ReadToEnd();
-            process.WaitForExit(10000);
-            return (process.ExitCode, string.Join(Environment.NewLine, new[] { output, error }.Where(s => !string.IsNullOrWhiteSpace(s))));
+            Task<string> stdout = process.StandardOutput.ReadToEndAsync();
+            Task<string> stderr = process.StandardError.ReadToEndAsync();
+
+            if (!process.WaitForExit(10000))
+            {
+                try { process.Kill(entireProcessTree: true); }
+                catch { /* The process may have exited between the timeout and Kill. */ }
+                process.WaitForExit();
+                return (-1, "powercfg.exe hat nicht rechtzeitig geantwortet und wurde beendet.");
+            }
+
+            Task.WaitAll(stdout, stderr);
+            string output = string.Join(Environment.NewLine,
+                new[] { stdout.Result, stderr.Result }.Where(s => !string.IsNullOrWhiteSpace(s)));
+            return (process.ExitCode, output);
         }
         catch (Exception ex)
         {
