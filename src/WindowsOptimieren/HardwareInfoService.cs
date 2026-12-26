@@ -16,11 +16,26 @@ internal sealed class HardwareInfoService
         string totalMemory = First("SELECT TotalPhysicalMemory FROM Win32_ComputerSystem", "TotalPhysicalMemory");
         string windows = First("SELECT Caption, Version FROM Win32_OperatingSystem", "Caption", "Version");
         string disk = First("SELECT Model, Size FROM Win32_DiskDrive", "Model", "Size");
-        string chassis = First("SELECT ChassisTypes FROM Win32_SystemEnclosure", "ChassisTypes");
+        string chassis = ReadChassisTypes();
         ulong bytes = ulong.TryParse(totalMemory, out var parsed) ? parsed : 0;
         string memory = bytes > 0 ? $"{bytes / 1024d / 1024 / 1024:0.#} GB RAM" : "Nicht erkannt";
         return new HardwareInfo(IsLaptopChassis(chassis) ? "Laptop" : "Desktop-PC",
             Clean(manufacturer), Clean(model), Clean(cpu), Clean(gpu), memory, Clean(windows), Clean(disk));
+    }
+
+    private static string ReadChassisTypes()
+    {
+        try
+        {
+            using var searcher = new ManagementObjectSearcher("SELECT ChassisTypes FROM Win32_SystemEnclosure");
+            foreach (ManagementObject item in searcher.Get())
+            {
+                if (item["ChassisTypes"] is Array values)
+                    return string.Join(",", values.Cast<object>().Select(v => v.ToString()));
+            }
+        }
+        catch { }
+        return string.Empty;
     }
 
     private static bool IsLaptopChassis(string value) =>
