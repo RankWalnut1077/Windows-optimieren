@@ -9,6 +9,8 @@ internal sealed class MainForm : Form
     private readonly Label _current = new();
     private readonly Label _hardware = new();
     private readonly Button _apply = new();
+    private readonly Button _scan = new();
+    private readonly Button _drivers = new();
 
     private static readonly string[] Profiles =
     [
@@ -19,7 +21,7 @@ internal sealed class MainForm : Form
     public MainForm()
     {
         Text = "Windows Optimieren";
-        MinimumSize = new Size(720, 650);
+        MinimumSize = new Size(700, 650);
         Size = new Size(820, 760);
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Color.FromArgb(17, 24, 39);
@@ -29,17 +31,18 @@ internal sealed class MainForm : Form
         var root = new TableLayoutPanel
         {
             Dock = DockStyle.Fill, Padding = new Padding(26), ColumnCount = 1,
-            RowCount = 9, AutoScroll = true
+            RowCount = 10, AutoScroll = true
         };
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 55));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 150));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 155));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 95));
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 105));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
         Controls.Add(root);
 
         root.Controls.Add(new Label
@@ -72,16 +75,15 @@ internal sealed class MainForm : Form
         _deviceType.Width = 210;
         _deviceType.Items.AddRange(["Automatisch erkannt", "Desktop-PC", "Laptop"]);
         _deviceType.SelectedIndex = 0;
-        _deviceType.SelectedIndexChanged += (_, _) => RefreshHardware();
+        _deviceType.SelectedIndexChanged += async (_, _) => await RefreshHardwareAsync();
         devicePanel.Controls.Add(_deviceType);
-        var scan = new Button
-        {
-            Text = "Erneut erkennen", AutoSize = true, Height = 34,
-            FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(55, 65, 81),
-            ForeColor = Color.White
-        };
-        scan.Click += (_, _) => RefreshHardware();
-        devicePanel.Controls.Add(scan);
+
+        _scan.Text = "Erneut erkennen";
+        _scan.AutoSize = true;
+        _scan.Height = 34;
+        StyleSecondaryButton(_scan);
+        _scan.Click += async (_, _) => await RefreshHardwareAsync();
+        devicePanel.Controls.Add(_scan);
         root.Controls.Add(devicePanel, 0, 4);
 
         root.Controls.Add(new Label
@@ -99,15 +101,14 @@ internal sealed class MainForm : Form
         _profiles.SelectedIndex = 0;
         root.Controls.Add(_profiles, 0, 6);
 
-        var description = new Label
+        root.Controls.Add(new Label
         {
             Dock = DockStyle.Fill, ForeColor = Color.FromArgb(209, 213, 219),
-            Text = "Ausgeglichen: Windows-Standardprofil.\n" +
-                "Gaming: versucht den Windows-Energiesparplan Höchstleistung zu aktivieren.\n" +
-                "Arbeit: ausgewogenes Profil für zuverlässige Alltagsarbeit.\n" +
-                "Energiesparen: reduziert den Energiebedarf, soweit Windows es unterstützt."
-        };
-        root.Controls.Add(description, 0, 7);
+            Text = "Ausgeglichen und Arbeit: Windows-Standardprofil. Gaming: Windows-Profil „Höchstleistung“, falls verfügbar. " +
+                "Energiesparen: Windows-Profil „Energiesparmodus“, falls verfügbar. Die tatsächliche Leistung hängt auch von Hardware, " +
+                "Temperatur und Hersteller-Einstellungen ab. Auf Laptops kann Höchstleistung mehr Wärme und Stromverbrauch verursachen.",
+            AutoEllipsis = true
+        }, 0, 7);
 
         _apply.Text = "PROFIL ANWENDEN";
         _apply.Dock = DockStyle.Fill;
@@ -119,23 +120,34 @@ internal sealed class MainForm : Form
         _apply.Click += ApplyProfile;
         root.Controls.Add(_apply, 0, 8);
 
-        var drivers = new Button
-        {
-            Text = "Offizielle Treiberupdates suchen (Windows Update)",
-            Dock = DockStyle.Bottom, Height = 44, FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(55, 65, 81), ForeColor = Color.White
-        };
-        drivers.Click += OpenDriverUpdates;
-        Controls.Add(drivers);
+        _drivers.Text = "Offizielle Treiberupdates suchen (Windows Update)";
+        _drivers.Dock = DockStyle.Fill;
+        StyleSecondaryButton(_drivers);
+        _drivers.Click += OpenDriverUpdates;
+        root.Controls.Add(_drivers, 0, 9);
 
-        Shown += (_, _) => { RefreshCurrent(); RefreshHardware(); };
+        Shown += async (_, _) =>
+        {
+            await RefreshCurrentAsync();
+            await RefreshHardwareAsync();
+        };
     }
 
-    private void RefreshHardware()
+    private static void StyleSecondaryButton(Button button)
     {
+        button.FlatStyle = FlatStyle.Flat;
+        button.FlatAppearance.BorderColor = Color.FromArgb(75, 85, 99);
+        button.BackColor = Color.FromArgb(55, 65, 81);
+        button.ForeColor = Color.White;
+    }
+
+    private async Task RefreshHardwareAsync()
+    {
+        _scan.Enabled = false;
+        _hardware.Text = "Hardware wird geprüft …";
         try
         {
-            var info = _hardwareService.Read();
+            var info = await Task.Run(() => _hardwareService.Read());
             string type = _deviceType.SelectedIndex switch
             {
                 1 => "Desktop-PC (manuell gewählt)",
@@ -146,15 +158,25 @@ internal sealed class MainForm : Form
                 $"Prozessor: {info.Processor}\nGrafik: {info.Graphics}\n" +
                 $"Arbeitsspeicher: {info.Memory}\nWindows: {info.WindowsVersion}\nLaufwerk: {info.Storage}";
         }
-        catch (Exception ex) { _hardware.Text = "Hardware-Erkennung nicht möglich: " + ex.Message; }
+        catch (Exception ex)
+        {
+            _hardware.Text = "Hardware-Erkennung nicht möglich: " + ex.Message;
+        }
+        finally { _scan.Enabled = true; }
     }
 
-    private void RefreshCurrent() => _current.Text = "Aktuell: " + _service.GetActiveScheme();
+    private async Task RefreshCurrentAsync()
+    {
+        _current.Text = "Aktuelles Energieprofil wird gelesen …";
+        string active = await Task.Run(() => _service.GetActiveScheme());
+        _current.Text = "Aktuell: " + active;
+    }
 
     private void OpenDriverUpdates(object? sender, EventArgs e)
     {
         var answer = MessageBox.Show(
-            "Windows Update für optionale Treiberupdates öffnen? Prüfe jedes angebotene Update und installiere nur Treiber, die zu deinem Gerät gehören. Bei wichtigen Geräten vorher einen Wiederherstellungspunkt erstellen.",
+            "Windows Update für optionale Treiberupdates öffnen? Installiere nur Updates, die ausdrücklich zu deinem Gerät passen. " +
+            "Bei Problemen kannst du den Treiber über den Geräte-Manager zurücksetzen. Die App installiert Treiber derzeit nicht selbst.",
             "Offizielle Treiberupdates", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
         if (answer != DialogResult.Yes) return;
         try
@@ -164,26 +186,41 @@ internal sealed class MainForm : Form
                 FileName = "ms-settings:windowsupdate-optionalupdates", UseShellExecute = true
             });
         }
-        catch (Exception ex) { MessageBox.Show("Einstellungen konnten nicht geöffnet werden: " + ex.Message); }
+        catch (Exception ex)
+        {
+            MessageBox.Show("Einstellungen konnten nicht geöffnet werden: " + ex.Message,
+                "Fehler", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
-    private void ApplyProfile(object? sender, EventArgs e)
+    private async void ApplyProfile(object? sender, EventArgs e)
     {
         string selected = _profiles.SelectedItem?.ToString() ?? Profiles[0];
         var answer = MessageBox.Show(
             $"Möchtest du das Profil „{selected}“ wirklich anwenden?\n\n" +
-            "Es wird ausschließlich das Windows-Energieprofil geändert. " +
-            "Mit „Ausgeglichen“ kannst du zurückwechseln.",
+            "Es wird ausschließlich der Windows-Energiesparplan geändert. Mit „Ausgeglichen“ kannst du zum Standardprofil zurückkehren. " +
+            "Falls Windows den gewählten Plan nicht unterstützt, bleibt das bisherige Profil aktiv.",
             "Änderung bestätigen", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
         if (answer != DialogResult.Yes) return;
+
         _apply.Enabled = false;
+        _apply.Text = "WIRD ANGEWENDET …";
         try
         {
-            var result = _service.Apply(selected);
+            var result = await Task.Run(() => _service.Apply(selected));
             MessageBox.Show(result.Message, result.Success ? "Fertig" : "Nicht möglich",
                 MessageBoxButtons.OK, result.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
-            RefreshCurrent();
+            await RefreshCurrentAsync();
         }
-        finally { _apply.Enabled = true; }
+        catch (Exception ex)
+        {
+            MessageBox.Show("Beim Anwenden ist ein unerwarteter Fehler aufgetreten: " + ex.Message,
+                "Fehler", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            _apply.Enabled = true;
+            _apply.Text = "PROFIL ANWENDEN";
+        }
     }
 }
